@@ -273,7 +273,7 @@ $('download').onclick=async()=>{
  if(!img||!crop||busy)return;
  busy=true;clearPdfActions();const button=$('download'),originalText=button.textContent;
  button.disabled=true;button.textContent='Gerando painel...';
- const q=config(),source=img,selection={...crop},name=fileName,guide=$('guide').checked,includeMessages=$('messages').checked;
+ const q=config(),source=img,selection={...crop},name=fileName,guide=$('guide').checked,includeMessages=true;
  try{
   await reportProgress(0,'Preparando imagem...',true);
   const size=Math.max(1,Math.min(6000,Math.round(2*selection.r))),cv=document.createElement('canvas');cv.width=cv.height=size;
@@ -281,7 +281,7 @@ $('download').onclick=async()=>{
   g.drawImage(source,selection.x-selection.r,selection.y-selection.r,selection.r*2,selection.r*2,0,0,size,size);
   const blob=await new Promise((resolve,reject)=>cv.toBlob(b=>b?resolve(b):reject(new Error('Imagem muito grande')),'image/jpeg',.96));
   const bytes=new Uint8Array(await blob.arrayBuffer());cv.width=cv.height=1;
-  await reportProgress(10,'Preparando brasões...',true);
+  await reportProgress(10,'Preparando o PDF...',true);
   const schoolLogos=await loadSchoolLogos();
   await reportProgress(15,'Produzindo folhas: 0 de '+(q.tiles.length+(guide?1:0)),true);
   const pdf=await makePdf(q,bytes,size,guide,includeMessages,schoolLogos,reportProgress);
