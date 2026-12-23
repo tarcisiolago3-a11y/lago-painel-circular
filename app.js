@@ -1,4 +1,3 @@
-
 'use strict';
 const $=id=>document.getElementById(id), C=$('preview'), ctx=C.getContext('2d');
 let img=null, crop=null, mode='crop', view=null, drag=null, fileName='painel', busy=false, customMode=false, customValue=100;
@@ -28,11 +27,11 @@ function detect(){
   crop={x:(l+r+1)/2/s,y:(t+b+1)/2/s,r:Math.min(bw,bh)/2/s};syncCrop();$('status').textContent='Círculo identificado. Confira o contorno e ajuste se necessário.';
  }else{center();$('status').textContent='Recorte circular central aplicado. Ajuste a posição e o tamanho se necessário.';}
 }
-async function load(file){if(!file)return;if(!file.type.startsWith('image/')&&!/\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(file.name)){$('status').textContent='Escolha um arquivo de imagem (JPG, PNG ou WebP).';return}const url=URL.createObjectURL(file);try{const image=new Image();image.src=url;await image.decode();img=image;fileName=file.name.replace(/\.[^.]+$/,'');$('fileTitle').textContent=file.name;$('fileInfo').textContent=img.width+' × '+img.height+' pixels · Toque para trocar';for(let id of ['detect','reset','radius','download'])$(id).disabled=false;$('empty').style.display='none';showMode('crop');detect()}catch(e){$('status').textContent='Não foi possível abrir a imagem. Tente JPG ou PNG.'}finally{URL.revokeObjectURL(url)}}
+async function load(file){if(!file||busy)return;if(!file.type.startsWith('image/')&&!/\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(file.name)){$('status').textContent='Escolha um arquivo de imagem (JPG, PNG ou WebP).';return}const url=URL.createObjectURL(file);try{const image=new Image();image.src=url;await image.decode();img=image;fileName=file.name.replace(/\.[^.]+$/,'');$('fileTitle').textContent=file.name;$('fileInfo').textContent=img.width+' × '+img.height+' pixels · Toque para trocar';for(let id of ['detect','reset','radius','download'])$(id).disabled=false;$('empty').style.display='none';showMode('crop');detect()}catch(e){$('status').textContent='Não foi possível abrir a imagem. Tente JPG ou PNG.'}finally{URL.revokeObjectURL(url)}}
 $('file').onchange=e=>{load(e.target.files[0]);e.target.value=''};const drop=$('drop');drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag')};drop.ondragleave=()=>drop.classList.remove('drag');drop.ondrop=e=>{e.preventDefault();drop.classList.remove('drag');load(e.dataTransfer.files[0])};
 $('detect').onclick=()=>{showMode('crop');detect()};$('reset').onclick=()=>{showMode('crop');center();$('status').textContent='Recorte centralizado.'};$('radius').oninput=()=>{crop.r=Math.min(img.width,img.height)/2*Number($('radius').value)/100;syncCrop()};
 $('sizes').onclick=e=>{const button=e.target.closest('button');if(!button)return;let v=button.dataset.value;if(v){if(customMode)customValue=diameter()/10;customMode=false;$('diameter').value=v;render()}else if(button.id==='customSize'){if(!customMode){customMode=true;$('diameter').value=customValue;render()}$('diameter').focus();$('diameter').select()}};for(let id of ['diameter','orientation','margin','overlap','guide','omit'])$(id).addEventListener('input',render);$('diameter').onchange=()=>{$('diameter').value=diameter()/10;render()};
-function circular(g,x,y,d,srcImg,srcCrop){srcImg=srcImg||img;srcCrop=srcCrop||crop;g.save();g.beginPath();g.arc(x+d/2,y+d/2,d/2,0,Math.PI*2);g.clip();g.fillStyle='white';g.fillRect(x,y,d,d);g.drawImage(srcImg,srcCrop.x-srcCrop.r,srcCrop.y-srcCrop.r,2*srcCrop.r,2*srcCrop.r,x,y,d,d);g.restore()}
+function circular(g,x,y,d){g.save();g.beginPath();g.arc(x+d/2,y+d/2,d/2,0,Math.PI*2);g.clip();g.fillStyle='white';g.fillRect(x,y,d,d);g.drawImage(img,crop.x-crop.r,crop.y-crop.r,2*crop.r,2*crop.r,x,y,d,d);g.restore()}
 function render(){
  let q=config();document.querySelectorAll('#sizes button').forEach(b=>{let selected=customMode?b.id==='customSize':Number(b.dataset.value)*10===q.d;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected))});$('customField').hidden=!customMode;$('customSize').setAttribute('aria-expanded',String(customMode));$('metricSize').textContent=fmt(q.d/1000)+' m';$('metricGrid').textContent=q.nx+' × '+q.ny;$('metricPages').textContent=q.tiles.length+($('guide').checked?1:0)+' folhas';$('metricDpi').textContent=img&&crop?Math.round(crop.r*2/(q.d/25.4))+' dpi':'—';
  ctx.clearRect(0,0,C.width,C.height);if(!img||!crop)return;
@@ -109,7 +108,7 @@ function fitMessage(q,t,order){
 }
 
 // Os brasões ocupam somente sobras descartáveis da folha, sem alterar a frase.
-const schoolLogoPaths=[window.LAGO_ASSETS.brasaoVinho,window.LAGO_ASSETS.brasaoAzul,window.LAGO_ASSETS.brasaoColorido];
+const schoolLogoPaths=['assets/brasao-vinho.webp','assets/brasao-azul.webp','assets/brasao-colorido.webp'];
 let schoolLogoCache=null;
 async function loadSchoolLogos(){
  if(!schoolLogoCache){
@@ -162,13 +161,24 @@ function fitSchoolLogo(q,t,logo,card){
  }
  return null;
 }
-async function makePdf(q,jpeg,px,guide,schoolLogos=[],onPage=null,title='Painel circular A4'){
+const yieldToBrowser=()=>new Promise(resolve=>setTimeout(resolve,0));
+let progressPaint=0;
+function setProgress(percent,message,state='working'){
+ const container=$('progress');
+ container.hidden=false;container.classList.toggle('complete',state==='complete');container.classList.toggle('failed',state==='failed');
+ $('progressBar').value=percent;$('progressPercent').textContent=percent+'%';
+ if($('progressText').textContent!==message)$('progressText').textContent=message;
+}
+async function reportProgress(percent,message,force=false){
+ setProgress(percent,message);
+ if(force||performance.now()-progressPaint>=40){await yieldToBrowser();progressPaint=performance.now()}
+}
+async function makePdf(q,jpeg,px,guide,includeMessages=true,schoolLogos=[],onProgress=async()=>{}){
  let order=shuffleMessages(),logoOrder=shuffleLogoIndices(schoolLogos.length);
- const totalPages=q.tiles.length+(guide?1:0);let donePages=0;
  const objs=[null];function add(o){objs.push(o);return objs.length-1}const catalog=add(''),pages=add(''),font=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'),bold=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
- const info=add('<< /Title ('+esc(title)+') /Author (Lago Painel Circular) /Creator (Lago Painel Circular) /Producer (Lago Painel Circular) /Subject (Painel circular em tamanho real para imprimir em A4) >>');
  const image=add([str('<< /Type /XObject /Subtype /Image /Width '+px+' /Height '+px+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpeg.length+' >>\nstream\n'),jpeg,str('\nendstream')]);const schoolImageRefs=schoolLogos.map(logo=>add([str('<< /Type /XObject /Subtype /Image /Width '+logo.w+' /Height '+logo.h+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+logo.jpeg.length+' >>\nstream\n'),logo.jpeg,str('\nendstream')]));
- const refs=[],previewPages=[];
+ const refs=[],total=q.tiles.length+(guide?1:0);
+ const reportPage=()=>onProgress(15+Math.floor(75*refs.length/total),'Produzindo folhas: '+refs.length+' de '+total,refs.length===total);
  function stream(s){const b=str(s);return add([str('<< /Length '+b.length+' >>\nstream\n'),b,str('\nendstream')])}
  function page(s,w,h){const content=stream(s);refs.push(add('<< /Type /Page /Parent '+pages+' 0 R /MediaBox [0 0 '+num(mm(w))+' '+num(mm(h))+'] /Resources << /Font << /F '+font+' 0 R /B '+bold+' 0 R >> /XObject << /Im '+image+' 0 R '+schoolImageRefs.map((id,i)=>'/School'+i+' '+id+' 0 R').join(' ')+' >> >> /Contents '+content+' 0 R >>'))}
  function txt(x,y,s,size=9,bold=false){return 'BT /'+(bold?'B':'F')+' '+size+' Tf '+num(mm(x))+' '+num(mm(y))+' Td ('+esc(s)+') Tj ET\n'}
@@ -192,7 +202,7 @@ async function makePdf(q,jpeg,px,guide,schoolLogos=[],onPage=null,title='Painel 
  s+=q.o>0?txt(15,47.1,'2. Cole essa borda sobre a folha anterior, cobrindo a faixa listrada COLA ('+cm+' cm).',10):txt(15,47.1,'2. Una as bordas cortadas com fita adesiva pelo verso.',10);
  s+=txt(15,41.8,'3. Monte a fileira A da esquerda para a direita (A1, A2...), depois B, C e assim por diante.',10)+txt(15,36.5,q.o>0?'Pode aparar o branco no tracejado abaixo e à direita das faixas COLA.':'Siga a numeração de cada folha e as indicações de corte.',10)+txt(15,31.2,'4. Com tudo colado e seco, recorte o contorno redondo (borda do círculo).',10);
  if(count<q.nx*q.ny)s+=txt(15,24,'As posições vazias do mapa foram omitidas para economizar papel.',9);
- page(s,210,297);previewPages.push({type:'guide'});donePages++;if(onPage)await onPage(donePages,totalPages)}
+ page(s,210,297);await reportPage()}
  for(const t of q.tiles){let x=q.m-t.x,y=q.h-q.m+t.y-q.d;const left=q.m,top=q.h-q.m,right=left+q.sx,bottom=top-q.sy;let s='q '+rect(left,bottom,q.sx,q.sy)+'W n\n'+art(x,y,q.d)+'Q\n';
  if(t.right&&q.o>0)s+=glue(right,bottom-(t.bottom?q.o:0),q.o,q.sy+(t.bottom?q.o:0),true,x,y,q.d);
  if(t.bottom&&q.o>0)s+=glue(left,bottom-q.o,q.sx,q.o,false,x,y,q.d);
@@ -214,120 +224,73 @@ async function makePdf(q,jpeg,px,guide,schoolLogos=[],onPage=null,title='Painel 
  s+=txt(q.m+4,headerY,'Folha '+t.id,11,true)+txt(q.m+32,headerY,instructions.join(' | '),8);
  const rulerY=Math.max(2,q.m/2-1),rulerX=(q.w-100)/2;
  s+=txt(q.m+4,rulerY-1,t.id+'  -  10 cm:',8)+'0 0 0 RG .65 w\n'+line(rulerX,rulerY,rulerX+100,rulerY)+line(rulerX,rulerY-2,rulerX,rulerY+2)+line(rulerX+100,rulerY-2,rulerX+100,rulerY+2);
- // Mensagens assinadas são obrigatórias: sempre tentam ocupar uma sobra descartável.
- if(!order.length)order=shuffleMessages();
- const card=fitMessage(q,t,order);
- if(card){
-  const {r,rows,height}=card;
-  let baseline=r.y+(r.h+height)/2-1;
-  s+='0.18 0.18 0.18 rg\n';
-  for(let i=0;i<rows.length;i++){
-   const row=rows[i];baseline-=row.step;
-   if(i>0&&rows[i-1].bold&&!row.bold)baseline-=1.5;
-   if(i===rows.length-1)baseline-=1.5;
-   s+=txt(r.x+(r.w-textWidth(row.text,row.size,row.bold))/2,baseline,row.text,row.size,row.bold);
+ let card=null;
+ if(includeMessages){
+  if(!order.length)order=shuffleMessages();
+  card=fitMessage(q,t,order);
+  if(card){
+   const {r,rows,height}=card;
+   let baseline=r.y+(r.h+height)/2-1;
+   s+='0.18 0.18 0.18 rg\n';
+   for(let i=0;i<rows.length;i++){
+    const row=rows[i];baseline-=row.step;
+    if(i>0&&rows[i-1].bold&&!row.bold)baseline-=1.5;
+    if(i===rows.length-1)baseline-=1.5;
+    s+=txt(r.x+(r.w-textWidth(row.text,row.size,row.bold))/2,baseline,row.text,row.size,row.bold);
+   }
   }
  }
- let chosenLogo=null;
  if(schoolLogos.length){
   if(!logoOrder.length)logoOrder=shuffleLogoIndices(schoolLogos.length);
   for(let j=0;j<logoOrder.length;j++){
    const index=logoOrder[j],box=fitSchoolLogo(q,t,schoolLogos[index],card);
    if(!box)continue;
-   logoOrder.splice(j,1);chosenLogo={index,box};
+   logoOrder.splice(j,1);
    s+='q '+num(mm(box.w))+' 0 0 '+num(mm(box.h))+' '+num(mm(box.x))+' '+num(mm(box.y))+' cm /School'+index+' Do Q\n';
    break;
   }
  }
- page(s,q.w,q.h);previewPages.push({type:'tile',t,card,logo:chosenLogo});donePages++;if(onPage)await onPage(donePages,totalPages)}
+ page(s,q.w,q.h);await reportPage()}
+ await onProgress(90,'Finalizando arquivo PDF...',true);
  objs[catalog]='<< /Type /Catalog /Pages '+pages+' 0 R >>';objs[pages]='<< /Type /Pages /Count '+refs.length+' /Kids ['+refs.map(r=>r+' 0 R').join(' ')+'] >>';
  let chunks=[str('%PDF-1.4\n%PDF\n')],offsets=[0],length=chunks[0].length;function push(v){chunks.push(v);length+=v.length}
- for(let i=1;i<objs.length;i++){offsets.push(length);push(str(i+' 0 obj\n'));let v=objs[i];if(Array.isArray(v))v.forEach(push);else push(str(v));push(str('\nendobj\n'))}
- const start=length;push(str('xref\n0 '+objs.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+objs.length+' /Root '+catalog+' 0 R /Info '+info+' 0 R >>\nstartxref\n'+start+'\n%%EOF\n'));return new Blob(chunks,{type:'application/pdf'});
+ for(let i=1;i<objs.length;i++){offsets.push(length);push(str(i+' 0 obj\n'));let v=objs[i];if(Array.isArray(v))v.forEach(push);else push(str(v));push(str('\nendobj\n'));if(i%25===0)await onProgress(90+Math.floor(8*i/objs.length),'Finalizando arquivo PDF...')}
+ const start=length;push(str('xref\n0 '+objs.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+objs.length+' /Root '+catalog+' 0 R >>\nstartxref\n'+start+'\n%%EOF\n'));return new Blob(chunks,{type:'application/pdf'});
 }
-// Barra de carregamento: a porcentagem conta etapas reais concluídas
-// (imagem preparada, brasões, cada página gerada e finalização).
-function setProgress(done,total,text){
- const percent=total>0?clamp(Math.round(done/total*100),0,100):0;
- $('progress').hidden=false;
- $('progressText').textContent=text;
- $('progressPercent').textContent=percent+'%';
- $('progressFill').style.width=percent+'%';
- $('progressBar').setAttribute('aria-valuenow',String(percent));
-}
-const yieldToBrowser=()=>new Promise(resolve=>setTimeout(resolve,0));
 let readyPdfUrl=null;
 function clearPdfActions(){
  $('pdfActions').hidden=true;
- $('savePdf').removeAttribute('href');
- $('openPdf').removeAttribute('href');
+ $('savePdf').removeAttribute('href');$('openPdf').removeAttribute('href');
  if(readyPdfUrl){URL.revokeObjectURL(readyPdfUrl);readyPdfUrl=null}
 }
 function showPdfActions(pdf,name){
  readyPdfUrl=URL.createObjectURL(pdf);
- $('savePdf').href=readyPdfUrl;
- $('savePdf').download=name;
+ $('savePdf').href=readyPdfUrl;$('savePdf').download=name;
  $('openPdf').href=readyPdfUrl;
  $('pdfActions').hidden=false;
 }
-async function encodeArtwork(){
- const full=Math.max(1,Math.min(6000,Math.round(2*crop.r)));
- const sizes=[...new Set([full,Math.min(full,4000),Math.min(full,3000),Math.min(full,2000)])];
- let lastError=null;
- for(const size of sizes){
-  const cv=document.createElement('canvas');
-  try{
-   cv.width=cv.height=size;
-   const g=cv.getContext('2d',{alpha:false});
-   g.fillStyle='white';g.fillRect(0,0,size,size);
-   g.drawImage(img,crop.x-crop.r,crop.y-crop.r,crop.r*2,crop.r*2,0,0,size,size);
-   const blob=await new Promise(resolve=>cv.toBlob(resolve,'image/jpeg',.96));
-   if(!blob)throw new Error('Imagem muito grande para este aparelho');
-   return {bytes:new Uint8Array(await blob.arrayBuffer()),size};
-  }catch(e){lastError=e}
-  finally{cv.width=cv.height=1}
- }
- throw lastError||new Error('Não foi possível preparar a imagem');
-}
 $('download').onclick=async()=>{
- if(!img||busy)return;
- busy=true;$('download').disabled=true;
- clearPdfActions();
- $('progress').classList.remove('error');
+ if(!img||!crop||busy)return;
+ busy=true;clearPdfActions();const button=$('download'),originalText=button.textContent;
+ button.disabled=true;button.textContent='Gerando painel...';
+ const q=config(),source=img,selection={...crop},name=fileName,guide=$('guide').checked,includeMessages=$('messages').checked;
  try{
-  const q=config(),totalPages=q.tiles.length+($('guide').checked?1:0),totalSteps=totalPages+3;
-  setProgress(0,totalSteps,'Preparando a imagem...');
-  $('progress').scrollIntoView({block:'nearest'});
-  await yieldToBrowser();
-  const {bytes,size}=await encodeArtwork();
-  setProgress(1,totalSteps,'Preparando o PDF...');
-  await yieldToBrowser();
-  // Brasão é enfeite das sobras: se falhar, o PDF sai sem ele em vez de falhar inteiro.
-  let schoolLogos=[];
-  try{schoolLogos=await loadSchoolLogos()}catch(e){console.warn('Brasões indisponíveis; PDF sem brasão.',e)}
-  setProgress(2,totalSteps,'Gerando as páginas do PDF...');
-  await yieldToBrowser();
-  const safeName=((fileName||'').replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim().slice(0,60).trim());
-  const diameterLabel=String(q.d/10).replace('.',',')+' cm';
-  const title='Painel circular'+(safeName?' - '+safeName:'')+' - '+diameterLabel+' - A4';
-  const name=title+'.pdf';
-  const pdf=await makePdf(q,bytes,size,$('guide').checked,schoolLogos,async(done,total)=>{
-   setProgress(2+done,totalSteps,done<total?'Gerando página '+done+' de '+total+'...':'Finalizando o PDF...');
-   await yieldToBrowser();
-  },title);
-  showPdfActions(pdf,name);
-  setProgress(totalSteps,totalSteps,'PDF pronto! Imprima em tamanho real (100%).');
-  $('pdfActions').scrollIntoView({block:'nearest'});
+  await reportProgress(0,'Preparando imagem...',true);
+  const size=Math.max(1,Math.min(6000,Math.round(2*selection.r))),cv=document.createElement('canvas');cv.width=cv.height=size;
+  const g=cv.getContext('2d',{alpha:false});g.fillStyle='white';g.fillRect(0,0,size,size);
+  g.drawImage(source,selection.x-selection.r,selection.y-selection.r,selection.r*2,selection.r*2,0,0,size,size);
+  const blob=await new Promise((resolve,reject)=>cv.toBlob(b=>b?resolve(b):reject(new Error('Imagem muito grande')),'image/jpeg',.96));
+  const bytes=new Uint8Array(await blob.arrayBuffer());cv.width=cv.height=1;
+  await reportProgress(10,'Preparando brasões...',true);
+  const schoolLogos=await loadSchoolLogos();
+  await reportProgress(15,'Produzindo folhas: 0 de '+(q.tiles.length+(guide?1:0)),true);
+  const pdf=await makePdf(q,bytes,size,guide,includeMessages,schoolLogos,reportProgress);
+  await reportProgress(99,'Preparando arquivo...',true);
+  showPdfActions(pdf,name+'_'+q.d/10+'cm_A4.pdf');
+  setProgress(100,'PDF pronto! Toque em “Baixar PDF” para salvar. Imprima em tamanho real (100%).','complete');
  }catch(e){
   clearPdfActions();
-  $('progress').hidden=false;
-  $('progress').classList.add('error');
-  $('progressText').textContent='Não foi possível gerar o PDF. Tente uma imagem menor ou em JPG/PNG e toque em “Gerar PDF” de novo.';
-  $('progressPercent').textContent='Erro';
-  $('progressFill').style.width='0%';
-  $('progressBar').setAttribute('aria-valuenow','0');
-  console.error(e);
- }finally{busy=false;$('download').disabled=false}
+  setProgress($('progressBar').value,'Não foi possível gerar o PDF. Tente uma imagem menor.','failed');console.error(e);
+ }finally{busy=false;button.disabled=false;button.textContent=originalText}
 };
 render();
-
